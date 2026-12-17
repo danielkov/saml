@@ -394,13 +394,13 @@ struct StackFrame {
 #[derive(Default)]
 struct NsLayer {
     /// `None` key = default namespace declaration.
-    bindings: Vec<(Option<Vec<u8>>, String)>,
+    bindings: Vec<(Option<String>, String)>,
 }
 
-fn resolve_prefix<'a>(stack: &'a [NsLayer], prefix: Option<&[u8]>) -> Option<&'a str> {
+fn resolve_prefix<'a>(stack: &'a [NsLayer], prefix: Option<&str>) -> Option<&'a str> {
     // The implicit `xml:` prefix is always bound.
     if let Some(p) = prefix
-        && p == b"xml"
+        && p == "xml"
     {
         return Some(XML_NS);
     }
@@ -458,10 +458,8 @@ pub(crate) fn normalize_line_endings(xml: &[u8]) -> Cow<'_, [u8]> {
 /// resolves a prefix bound to an escaped URI (e.g. `xmlns:foo="urn:a&amp;b"`)
 /// to the same string the eager path would record on the element that literally
 /// declares it.
-pub(crate) fn unescape_value(raw: &[u8]) -> Result<String, Error> {
-    let decoded = std::str::from_utf8(raw)
-        .map_err(|err| Error::XmlParse(format!("non-UTF-8 attribute value: {err}")))?;
-    quick_xml::escape::unescape(decoded)
+pub(crate) fn unescape_value(raw: &str) -> Result<String, Error> {
+    quick_xml::escape::unescape(raw)
         .map(Cow::into_owned)
         .map_err(|e| Error::XmlParse(format!("attribute value decode: {e}")))
 }
@@ -510,8 +508,8 @@ pub(crate) fn reject_doctype_or_pi(event: &Event<'_>) -> Option<Error> {
 /// same `xmlns:prefix` twice on one synthetic element would be malformed XML.
 pub(crate) fn collect_namespace_decls(
     start: &quick_xml::events::BytesStart<'_>,
-) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
     for attr in start.attributes().with_checks(false).flatten() {
         let key = attr.key.into_inner();
         let is_ns = matches!(
@@ -521,7 +519,7 @@ pub(crate) fn collect_namespace_decls(
         if !is_ns {
             continue;
         }
-        out.push((key.to_vec(), attr.value.to_vec()));
+        out.push((key.to_owned(), attr.value.into_owned()));
     }
     out
 }
@@ -621,7 +619,7 @@ impl TreeBuilder {
     /// budget — they are scope only.
     pub(crate) fn with_seed_scope(
         limits: XmlLimits,
-        seed: &[(Vec<u8>, Vec<u8>)],
+        seed: &[(String, String)],
     ) -> Result<Self, Error> {
         let mut layer = NsLayer::default();
         for (key, value) in seed {
@@ -632,7 +630,7 @@ impl TreeBuilder {
             match QxQName(key).as_namespace_binding() {
                 Some(PrefixDeclaration::Default) => layer.bindings.push((None, value_str)),
                 Some(PrefixDeclaration::Named(prefix)) => {
-                    layer.bindings.push((Some(prefix.to_vec()), value_str));
+                    layer.bindings.push((Some(prefix.to_owned()), value_str));
                 }
                 None => {}
             }
@@ -650,20 +648,13 @@ impl TreeBuilder {
     /// instead.
     pub(crate) fn feed(&mut self, event: &Event<'_>) -> Result<(), Error> {
         match event {
-            Event::Text(text) => {
-                let decoded = text
-                    .decode()
-                    .map_err(|e| Error::XmlParse(format!("text decode: {e}")))?;
-                self.append_text(&decoded)
-            }
+            Event::Text(text) => self.append_text(text.as_ref()),
             Event::GeneralRef(general_ref) => {
                 // Re-wrap the reference and resolve it through the same
                 // unescaper the pre-0.37 inline path used: numeric character
                 // references and the five predefined entities resolve; any
                 // other entity (DTD-defined, XXE bait) is a parse error.
-                let decoded = general_ref
-                    .decode()
-                    .map_err(|e| Error::XmlParse(format!("entity reference decode: {e}")))?;
+                let decoded = general_ref.as_ref();
                 let raw = format!("&{decoded};");
                 let resolved = quick_xml::escape::unescape(&raw)
                     .map_err(|e| Error::XmlParse(format!("entity reference: {e}")))?;
@@ -726,9 +717,7 @@ impl TreeBuilder {
                 self.ns_stack.pop();
                 let expected_local = &frame.element.qname.local;
                 let actual = end.name();
-                let actual_local_name = actual.local_name();
-                let actual_local = std::str::from_utf8(actual_local_name.as_ref())
-                    .map_err(|err| Error::XmlParse(format!("non-UTF-8 element name: {err}")))?;
+                let actual_local = actual.local_name().into_inner();
                 if actual_local != expected_local.as_str() {
                     return Err(Error::XmlParse(format!(
                         "end tag mismatch: expected </{expected_local}>, got </{actual_local}>"
@@ -745,9 +734,7 @@ impl TreeBuilder {
                 ))
             }
             Event::CData(cdata) => {
-                let value = std::str::from_utf8(cdata.as_ref())
-                    .map_err(|err| Error::XmlParse(format!("non-UTF-8 CDATA: {err}")))?
-                    .to_owned();
+                let value = cdata.as_ref().to_owned();
                 if value.len() > self.limits.max_text_length {
                     return Err(Error::XmlParse("max text length exceeded".to_string()));
                 }
@@ -757,9 +744,7 @@ impl TreeBuilder {
                 self.push_text(value)
             }
             Event::Comment(comment) => {
-                let value = std::str::from_utf8(comment.as_ref())
-                    .map_err(|err| Error::XmlParse(format!("non-UTF-8 comment: {err}")))?
-                    .to_owned();
+                let value = comment.as_ref().to_owned();
                 if value.len() > self.limits.max_text_length {
                     return Err(Error::XmlParse("max text length exceeded".to_string()));
                 }
@@ -881,7 +866,7 @@ fn open_element(
     // following resolution pass can both expand the QName *and* record the
     // literal source prefix used to qualify them (needed for c14n prefix
     // selection — see `Element::source_prefix` docs).
-    let mut raw_attrs: Vec<(Vec<u8>, String)> = Vec::new();
+    let mut raw_attrs: Vec<(String, String)> = Vec::new();
     let mut attribute_count: usize = 0;
 
     for attr_result in start.attributes() {
@@ -897,25 +882,22 @@ fn open_element(
             ));
         }
 
-        let key_bytes = attr.key.into_inner().to_vec();
-        let value = unescape_value(&attr.value)?;
+        let key = attr.key.into_inner().to_owned();
+        let value = unescape_value(attr.value.as_ref())?;
 
-        match QxQName(&key_bytes).as_namespace_binding() {
+        match QxQName(&key).as_namespace_binding() {
             Some(PrefixDeclaration::Default) => {
                 declared.push((None, value.clone()));
                 new_layer.bindings.push((None, value));
             }
-            Some(PrefixDeclaration::Named(prefix_bytes)) => {
-                let prefix_str = std::str::from_utf8(prefix_bytes)
-                    .map_err(|err| Error::XmlParse(format!("non-UTF-8 namespace prefix: {err}")))?
-                    .to_owned();
-                declared.push((Some(prefix_str), value.clone()));
+            Some(PrefixDeclaration::Named(prefix)) => {
+                declared.push((Some(prefix.to_owned()), value.clone()));
                 new_layer
                     .bindings
-                    .push((Some(prefix_bytes.to_vec()), value));
+                    .push((Some(prefix.to_owned()), value));
             }
             None => {
-                raw_attrs.push((key_bytes, value));
+                raw_attrs.push((key, value));
             }
         }
     }
@@ -927,16 +909,15 @@ fn open_element(
     ns_stack.push(new_layer);
 
     // -------- Resolve this element's QName ---------------------------------
-    let raw_name = start.name();
-    let raw_name_bytes = raw_name.into_inner();
-    let elem_qname = resolve_qname(raw_name_bytes, ns_stack, /* is_attribute */ false)?;
-    let elem_source_prefix = extract_source_prefix(raw_name_bytes)?;
+    let raw_name = start.name().into_inner();
+    let elem_qname = resolve_qname(raw_name, ns_stack, /* is_attribute */ false)?;
+    let elem_source_prefix = extract_source_prefix(raw_name)?;
 
     // -------- Resolve non-namespace attribute QNames -----------------------
     let mut resolved_attrs: Vec<Attribute> = Vec::with_capacity(raw_attrs.len());
-    for (key_bytes, value) in raw_attrs {
-        let qn = resolve_qname(&key_bytes, ns_stack, /* is_attribute */ true)?;
-        let source_prefix = extract_source_prefix(&key_bytes)?;
+    for (key, value) in raw_attrs {
+        let qn = resolve_qname(&key, ns_stack, /* is_attribute */ true)?;
+        let source_prefix = extract_source_prefix(&key)?;
         resolved_attrs.push(Attribute {
             qname: qn,
             source_prefix,
@@ -1013,7 +994,7 @@ fn close_element(
 /// input when there is no `prefix:` segment. Shared with the metadata
 /// streaming reader, which matches element local names against raw event
 /// bytes without building a full `QName`.
-pub(crate) fn raw_local_name(name: &[u8]) -> &[u8] {
+pub(crate) fn raw_local_name(name: &str) -> &str {
     QxQName(name).local_name().into_inner()
 }
 
@@ -1021,17 +1002,10 @@ pub(crate) fn raw_local_name(name: &[u8]) -> &[u8] {
 /// Returns `Ok(Some("saml"))` for `b"saml:Assertion"`, `Ok(None)` for
 /// `b"Assertion"`. Used to thread the source document's prefix choice through
 /// to canonicalization so the c14n output matches what the signer hashed.
-fn extract_source_prefix(name: &[u8]) -> Result<Option<String>, Error> {
+fn extract_source_prefix(name: &str) -> Result<Option<String>, Error> {
     let q = QxQName(name);
     let (_local, prefix) = q.decompose();
-    match prefix {
-        Some(p) => {
-            let s = std::str::from_utf8(p.as_ref())
-                .map_err(|err| Error::XmlParse(format!("non-UTF-8 namespace prefix: {err}")))?;
-            Ok(Some(s.to_owned()))
-        }
-        None => Ok(None),
-    }
+    Ok(prefix.map(|prefix| prefix.into_inner().to_owned()))
 }
 
 /// Resolve `name` (raw bytes from the source) into an expanded [`QName`].
@@ -1039,22 +1013,19 @@ fn extract_source_prefix(name: &[u8]) -> Result<Option<String>, Error> {
 /// For *element* names, an unprefixed name binds to the default namespace
 /// (if any). For *attribute* names, an unprefixed name has no namespace
 /// regardless of the default declaration (XML Namespaces 1.0 §6.2).
-fn resolve_qname(name: &[u8], ns_stack: &[NsLayer], is_attribute: bool) -> Result<QName, Error> {
+fn resolve_qname(name: &str, ns_stack: &[NsLayer], is_attribute: bool) -> Result<QName, Error> {
     let q = QxQName(name);
     let (local, prefix) = q.decompose();
-    let local_str = std::str::from_utf8(local.as_ref())
-        .map_err(|err| Error::XmlParse(format!("non-UTF-8 local name: {err}")))?
-        .to_owned();
+    let local_str = local.into_inner().to_owned();
 
     let namespace = match prefix {
         Some(p) => {
-            let prefix_bytes = p.as_ref();
-            match resolve_prefix(ns_stack, Some(prefix_bytes)) {
+            let prefix = p.into_inner();
+            match resolve_prefix(ns_stack, Some(prefix)) {
                 Some(uri) => Some(uri.to_owned()),
                 None => {
                     return Err(Error::XmlParse(format!(
-                        "unbound namespace prefix: {}",
-                        std::str::from_utf8(prefix_bytes).unwrap_or("<invalid utf-8>")
+                        "unbound namespace prefix: {prefix}"
                     )));
                 }
             }

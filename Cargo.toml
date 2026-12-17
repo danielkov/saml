@@ -30,9 +30,9 @@ exclude = [
 ]
 
 [dependencies]
-quick-xml = "0.41"
+quick-xml = "0.43"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-base64 = "0.22"
+base64 = "0.23"
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 ecdsa = "0.17"
 p256 = { version = "0.14", features = ["ecdsa", "pem"] }
