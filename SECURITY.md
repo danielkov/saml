@@ -23,17 +23,11 @@ You will receive an acknowledgement within 72 hours.
 
 ## Supported Versions
 
-While the crate is pre-alpha, only the most recent `0.0.1-alpha.x` release
-line receives security fixes. Older `0.0.1-alpha.N-1` releases are not
-patched — upgrade to the latest `0.0.1-alpha.*` to pick up the fix.
+During the alpha period, only the latest published alpha release receives
+security fixes. If you use an older alpha, upgrade to the latest release.
 
-| Version | Supported |
-| --- | --- |
-| `0.0.1-alpha.x` (latest) | yes |
-| anything older | no |
-
-Once the crate reaches `0.1.0`, this table will be revised to follow the
-standard "current minor + previous minor" policy.
+Starting with `0.1.0`, the current and previous minor release lines will
+receive security fixes.
 
 ## Threat Model
 
