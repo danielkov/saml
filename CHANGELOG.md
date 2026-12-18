@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.6] - 2026-12-18
+
+### Security
+
+- Require `url` 2.5.9 or later in the 2.x series to address
+  [RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592.html).
+- Refresh the workspace lockfile, including patched versions of `cookie`
+  and `serde_json` and replacements for yanked versions of `ecdsa` and
+  `pin-project-lite`.
+
 ## [0.1.0-alpha.5] - 2026-11-17
 
 ### Fixed
