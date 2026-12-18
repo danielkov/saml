@@ -54,7 +54,7 @@ digest = "0.11"
 signature = "3"
 thiserror = "2"
 http = "1"
-url = "2"
+url = "2.5.9"
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
