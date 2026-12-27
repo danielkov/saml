@@ -360,7 +360,7 @@ const MAX_STREAM_ENTITIES: usize = 10_000_000;
 /// `(key, value)` `xmlns(:prefix)?` declarations literally written on an open
 /// `<md:EntitiesDescriptor>` wrapper, plus the element depth at which that
 /// wrapper sits (so the frame is popped exactly when the wrapper closes).
-type NsFrame = (Vec<(Vec<u8>, Vec<u8>)>, usize);
+type NsFrame = (Vec<(String, String)>, usize);
 
 fn stream_entities_inner<F>(metadata_xml: &[u8], mut visit: F) -> Result<(), Error>
 where
@@ -444,8 +444,8 @@ where
                 let local = raw_local_name(start.name().into_inner());
                 if !root_seen {
                     root_seen = true;
-                    root_is_aggregate = local == b"EntitiesDescriptor";
-                    if !root_is_aggregate && local != b"EntityDescriptor" {
+                    root_is_aggregate = local == "EntitiesDescriptor";
+                    if !root_is_aggregate && local != "EntityDescriptor" {
                         return Err(Error::InvalidConfiguration {
                             reason: "root is not <md:EntityDescriptor> or <md:EntitiesDescriptor>",
                         });
@@ -463,11 +463,11 @@ where
                     continue;
                 }
                 if capture_start.is_none() {
-                    if local == b"EntityDescriptor" {
+                    if local == "EntityDescriptor" {
                         capture_start = Some(element_depth);
                         builder = Some(new_entity_builder(&ns_stack)?);
                         feed_open(&mut builder, &event)?;
-                    } else if local == b"EntitiesDescriptor" {
+                    } else if local == "EntitiesDescriptor" {
                         // Descended into a nested wrapper: push its declarations
                         // (tagged with this element's sit-depth) so children
                         // inherit the full in-scope prefix set.
@@ -485,7 +485,7 @@ where
                 let local = raw_local_name(empty.name().into_inner());
                 if !root_seen {
                     // An empty-element root carries no entities; nothing to do.
-                    if local != b"EntitiesDescriptor" && local != b"EntityDescriptor" {
+                    if local != "EntitiesDescriptor" && local != "EntityDescriptor" {
                         return Err(Error::InvalidConfiguration {
                             reason: "root is not <md:EntityDescriptor> or <md:EntitiesDescriptor>",
                         });
@@ -550,7 +550,7 @@ fn depth_overflow() -> Error {
 /// redeclares a prefix shadows the outer binding, exactly as in the source
 /// document) and deduped by key while preserving outermost-first order.
 fn new_entity_builder(ns_stack: &[NsFrame]) -> Result<TreeBuilder, Error> {
-    let mut seed: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut seed: Vec<(String, String)> = Vec::new();
     for (frame, _depth) in ns_stack {
         for (key, value) in frame {
             if let Some(slot) = seed.iter_mut().find(|(k, _)| k == key) {
